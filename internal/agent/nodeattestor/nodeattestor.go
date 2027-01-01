@@ -26,8 +26,8 @@ type Plugin struct {
 	procDir string
 }
 
-func (p *Plugin) Configure(_ context.Context, req *configv1.ConfigureRequest) (*configv1.ConfigureResponse, error) {
-	h, err := loadHint(req)
+func (p *Plugin) Configure(ctx context.Context, req *configv1.ConfigureRequest) (*configv1.ConfigureResponse, error) {
+	h, err := p.loadHint(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -35,27 +35,37 @@ func (p *Plugin) Configure(_ context.Context, req *configv1.ConfigureRequest) (*
 	return &configv1.ConfigureResponse{}, nil
 }
 
-func (p *Plugin) Validate(_ context.Context, req *configv1.ValidateRequest) (*configv1.ValidateResponse, error) {
-	if _, err := loadHint(req); err != nil {
+func (p *Plugin) Validate(ctx context.Context, req *configv1.ValidateRequest) (*configv1.ValidateResponse, error) {
+	if _, err := p.loadHint(ctx, req); err != nil {
 		return &configv1.ValidateResponse{Notes: []string{status.Convert(err).Message()}}, nil
 	}
 	return &configv1.ValidateResponse{Valid: true}, nil
 }
 
-func loadHint(req pluginconfig.Request) (*protocol.Hint, error) {
+func (p *Plugin) loadHint(ctx context.Context, req pluginconfig.Request) (*protocol.Hint, error) {
 	var h protocol.Hint
 	if err := pluginconfig.Decode(req, &h); err != nil {
 		return nil, status.Error(codes.InvalidArgument, "invalid SenseCore agent configuration")
 	}
-	h.Workspace = cmp.Or(h.Workspace, os.Getenv("WORKSPACE_NAME"))
-	h.Task = cmp.Or(h.Task, os.Getenv("SENSECORE_JOB_NAME"))
-	if app := os.Getenv("ECP_APP_NAME"); app != "" {
-		h.Platform = cmp.Or(h.Platform, "cci")
-		if h.Platform == "cci" {
-			h.Task = cmp.Or(h.Task, app)
+	if h.Workspace == "" || h.Platform == "" || h.Task == "" || h.Instance == "" {
+		entry, err := entrypoint(ctx, cmp.Or(p.procDir, "/proc"))
+		if err != nil {
+			return nil, err
 		}
+		env, err := entry.environment()
+		if err != nil {
+			return nil, err
+		}
+		h.Workspace = cmp.Or(h.Workspace, env["WORKSPACE_NAME"])
+		h.Task = cmp.Or(h.Task, env["SENSECORE_JOB_NAME"])
+		if app := env["ECP_APP_NAME"]; app != "" {
+			h.Platform = cmp.Or(h.Platform, "cci")
+			if h.Platform == "cci" {
+				h.Task = cmp.Or(h.Task, app)
+			}
+		}
+		h.Instance = cmp.Or(h.Instance, env["POD_NAME"])
 	}
-	h.Instance = cmp.Or(h.Instance, os.Getenv("POD_NAME"))
 	if h.Instance == "" {
 		hostname, err := os.Hostname()
 		if err != nil {

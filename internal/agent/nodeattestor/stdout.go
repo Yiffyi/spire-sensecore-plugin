@@ -1,10 +1,7 @@
 package nodeattestor
 
 import (
-	"bytes"
 	"context"
-	"errors"
-	"os"
 	"path/filepath"
 	"strconv"
 
@@ -13,71 +10,14 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// The runtime parent is outside the PID namespace (PPid 0). In a shared
-// namespace PID 1 can be the pod sandbox and can adopt unrelated orphans.
-func isEntry(dir string, group []byte) (bool, error) {
-	cgroup, err := os.ReadFile(filepath.Join(dir, "cgroup"))
-	if err != nil || !bytes.Equal(cgroup, group) {
-		return false, err
-	}
-	info, err := os.ReadFile(filepath.Join(dir, "status"))
-	if err != nil {
-		return false, err
-	}
-	for line := range bytes.Lines(info) {
-		if value, ok := bytes.CutPrefix(line, []byte("PPid:")); ok {
-			return string(bytes.TrimSpace(value)) == "0", nil
-		}
-	}
-	return false, errors.New("missing parent PID")
-}
-
-func entrypoint(ctx context.Context, proc string, group []byte) (string, error) {
-	entries, err := os.ReadDir(proc)
-	if err != nil {
-		return "", status.Error(codes.FailedPrecondition, "cannot enumerate container processes")
-	}
-	var root string
-	for _, entry := range entries {
-		if err := ctx.Err(); err != nil {
-			return "", status.FromContextError(err).Err()
-		}
-		if _, err := strconv.Atoi(entry.Name()); err != nil {
-			continue
-		}
-		dir := filepath.Join(proc, entry.Name())
-		match, err := isEntry(dir, group)
-		if errors.Is(err, os.ErrNotExist) || errors.Is(err, unix.ESRCH) {
-			continue // Process exited during enumeration.
-		}
-		if err != nil {
-			return "", status.Error(codes.FailedPrecondition, "cannot inspect container processes")
-		}
-		if match {
-			if root != "" {
-				return "", status.Error(codes.FailedPrecondition, "ambiguous container entrypoint")
-			}
-			root = dir
-		}
-	}
-	if root == "" {
-		return "", status.Error(codes.FailedPrecondition, "cannot locate container entrypoint")
-	}
-	return root, nil
-}
-
 func writeRecord(ctx context.Context, proc, record string) error {
-	group, err := os.ReadFile(filepath.Join(proc, "self/cgroup"))
-	if err != nil || len(group) == 0 {
-		return status.Error(codes.FailedPrecondition, "cannot read agent cgroup")
-	}
-	dir, err := entrypoint(ctx, proc, group)
+	entry, err := entrypoint(ctx, proc)
 	if err != nil {
 		return err
 	}
 
 	// Pin the descriptor without opening arbitrary devices for writing.
-	path, err := unix.Open(filepath.Join(dir, "fd/1"), unix.O_PATH|unix.O_CLOEXEC, 0)
+	path, err := unix.Open(filepath.Join(entry.dir, "fd/1"), unix.O_PATH|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return status.Error(codes.FailedPrecondition, "cannot access container stdout")
 	}
@@ -86,8 +26,8 @@ func writeRecord(ctx context.Context, proc, record string) error {
 	if unix.Fstat(path, &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFIFO {
 		return status.Error(codes.FailedPrecondition, "container stdout must be a pipe")
 	}
-	if ok, err := isEntry(dir, group); err != nil || !ok {
-		return status.Error(codes.FailedPrecondition, "container entrypoint changed")
+	if err := entry.check(); err != nil {
+		return err
 	}
 
 	// Reopen independently, leaving the application's descriptor flags alone.

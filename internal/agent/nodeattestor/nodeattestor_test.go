@@ -46,11 +46,8 @@ func process(t *testing.T, proc, pid, group, parent, stdout string) {
 func TestAidAttestation(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	t.Setenv("WORKSPACE_NAME", "workspace")
-	t.Setenv("ECP_APP_NAME", "app")
-	t.Setenv("SENSECORE_JOB_NAME", "")
-	t.Setenv("ECP_JOB_NAME", "deprecated")
-	t.Setenv("POD_NAME", "replica")
+	// A terminal can have a different environment from the container entrypoint.
+	t.Setenv("SENSECORE_JOB_NAME", "terminal-job")
 
 	reader, writer, err := os.Pipe()
 	if err != nil {
@@ -74,6 +71,15 @@ func TestAidAttestation(t *testing.T) {
 	process(t, proc, "3", "target", "0", "/proc/"+strconv.Itoa(child.Process.Pid)+"/fd/1")
 	process(t, proc, "7", "target", "1", "") // Adopted by the sandbox.
 	process(t, proc, "self", "target", "7", "")
+	setEnv := func(pid, data string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(proc, pid, "environ"), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setEnv("1", "SENSECORE_JOB_NAME=sandbox\x00")
+	const env = "WORKSPACE_NAME=workspace\x00ECP_APP_NAME=app\x00POD_NAME=replica\x00ECP_JOB_NAME=deprecated\x00"
+	setEnv("3", env)
 
 	plugin := &Plugin{procDir: proc}
 	client := new(nodeattestorv1.NodeAttestorPluginClient)
@@ -142,7 +148,7 @@ func TestAidAttestation(t *testing.T) {
 		t.Fatalf("expected exactly one delimited record in the container pipe, got %d bytes, %v", n, err)
 	}
 
-	t.Setenv("SENSECORE_JOB_NAME", "platform-job")
+	setEnv("3", env+"SENSECORE_JOB_NAME=platform-job\x00")
 	for _, platform := range []string{"acp", "cci"} {
 		if err := configure(`platform = "` + platform + `"`); err != nil {
 			t.Fatal(err)
@@ -153,6 +159,22 @@ func TestAidAttestation(t *testing.T) {
 		}
 	}
 
+	setEnv("3", "SENSECORE_JOB_NAME=training-job\x00")
+	if err := configure(`platform = "acp" workspace = "team"`); err != nil {
+		t.Fatal(err)
+	}
+	hostname, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := attest(protocol.Hint{Platform: "acp", Workspace: "team", Task: "training-job", Instance: hostname}, challenge); err != nil {
+		t.Fatal(err)
+	}
+
+	process(t, proc, "4", "target", "0", "")
+	if err := configure(`platform = "acp" workspace = "team"`); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("ambiguous environment source returned %v", err)
+	}
 	if err := configure(`platform = "acp"
 		workspace = "other"
 		task = "job"
@@ -160,7 +182,6 @@ func TestAidAttestation(t *testing.T) {
 		t.Fatal(err)
 	}
 	hint = protocol.Hint{Platform: "acp", Workspace: "other", Task: "job", Instance: "worker"}
-	process(t, proc, "4", "target", "0", "")
 	if err := attest(hint, protocol.NewChallenge()); status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("ambiguous entrypoint returned %v", err)
 	}

@@ -65,7 +65,9 @@ NodeAttestor "sensecore" {
 | `instance` | Worker 名称 | 实例名 | 优先读取 `POD_NAME`，否则取系统主机名 |
 | `container` | Worker 内的容器名 | 实例内的主容器名 | 只有一个候选容器时由 Server 确定 |
 
-显式配置优先。上例使用 [ACP 自动注入的任务名](https://www.sensecore.cn/help/docs/cloud-foundation/compute/acp/acpUserGuide/acpEnvironmentVariable)。插件不读取即将废弃的 `ECP_JOB_NAME`。如果 Agent 进程拿不到任务名，或变量值与平台资源名称不一致，请显式设置 `task`。仅凭 `SENSECORE_JOB_NAME` 无法区分平台，缺少 `ECP_APP_NAME` 时需指定 `platform`。
+显式配置优先。插件从与自身同 cgroup、父 PID 为 0 的唯一入口进程的 `/proc/<pid>/environ` 读取上表中的定位变量。Web Terminal 无需继承或导出这些变量。共享 PID 命名空间内的 PID 1 可能属于其他容器。若 Agent 无权读取入口进程的环境，请显式设置 `platform`、`workspace`、`task` 和 `instance`。写入挑战仍需访问该入口进程的标准输出。
+
+上例使用 [ACP 自动注入的任务名](https://www.sensecore.cn/help/docs/cloud-foundation/compute/acp/acpUserGuide/acpEnvironmentVariable)。插件不读取即将废弃的 `ECP_JOB_NAME`。如果入口进程缺少任务名，或变量值与平台资源名称不一致，请显式设置 `task`。仅凭 `SENSECORE_JOB_NAME` 无法区分平台，缺少 `ECP_APP_NAME` 时需指定 `platform`。
 
 请用平台资源名称，避免使用展示名或把 `POD_ID` 当作实例 UID。对于提供上述环境变量的单主容器 CCI 应用，Agent 的 `plugin_data` 可以为空。多容器场景应显式设置 `container`。
 

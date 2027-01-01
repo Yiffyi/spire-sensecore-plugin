@@ -43,45 +43,48 @@ Status: ready-for-agent
 
 ### 信任边界与插件契约
 
-- 使用 Go 和 SPIRE Plugin SDK 的 NodeAttestor v1 接口。Agent 插件通过 [AidAttestation](https://github.com/spiffe/spire-plugin-sdk/blob/main/proto/spire/plugin/agent/nodeattestor/v1/nodeattestor.proto) 提交定位信息并响应挑战。Server 插件通过 [Attest](https://github.com/spiffe/spire-plugin-sdk/blob/main/proto/spire/plugin/server/nodeattestor/v1/nodeattestor.proto) 验证证据并向 SPIRE 返回节点属性。Agent SVID 由 SPIRE 签发。
+- 使用 Go 和 SPIRE Plugin SDK v1.17.0 的 NodeAttestor v1 接口。Agent 插件通过 [AidAttestation](https://github.com/spiffe/spire-plugin-sdk/blob/v1.17.0/proto/spire/plugin/agent/nodeattestor/v1/nodeattestor.proto) 提交定位信息并响应挑战。Server 插件通过 [Attest](https://github.com/spiffe/spire-plugin-sdk/blob/v1.17.0/proto/spire/plugin/server/nodeattestor/v1/nodeattestor.proto) 验证证据并向 SPIRE 返回节点属性。Agent SVID 由 SPIRE 签发。
 - 信任 SenseCore 控制面、宿主机和独立 Server。Agent 使用完整性受保护的公开信任根验证 Server。部署说明采用 SPIRE 内存密钥管理，避免私钥写入共享卷或可被保存为镜像的容器存储。
 - Server 维护允许查询的集群范围和可信服务端点。生产服务账号具有覆盖目标用户的资源与日志只读权限。Agent 无需 AK/SK，不能指定携带服务凭据访问的地址。原始日志、签名、日志令牌及平台敏感响应不得出现在插件诊断或发往 Agent 的消息中。
 - 插件证明申请者能在目标容器的日志中产生当前挑战记录。使用者须保证不受信任的一方不能直接写入该日志流，也不能借业务输入诱使程序代写有效认证行。共享 PID 命名空间中能够访问目标输出管道的进程也在此信任边界内。严格解析认证行无法替代这一前提。
 
 ### 资源查证
 
-- Agent 可从公开配置、平台环境和主机名取得平台、工作空间、任务或应用、实例和容器等定位线索。Server 在已配置的订阅、资源组和可用区范围内解析资源。所有来自 Agent 的值都只用于定位。
-- Server 从任务或应用详情的 ownership.user_id 取得创建者，核实父资源 UID 和所属范围。禁止用当前服务账号身份、显示名或申请者自报值代替创建者。对历史记录与分页结果，必须确认唯一匹配的运行实例及其目标容器。
+- Agent 优先使用显式定位配置。需要补全平台、工作空间、任务名或实例名时，读取与自身同 cgroup、父 PID 为 0 的唯一入口进程的 `/proc/<pid>/environ`。Web Terminal 和插件进程无需继承这些变量。具体字段和示例见 [Agent 配置](../../README.md#agent-配置)。
+- `ECP_APP_NAME` 非空时默认选择 CCI，否则 `SENSECORE_JOB_NAME` 或 `ECP_JOB_NAME` 非空时默认选择 ACP。CCI 应用名取 `ECP_APP_NAME`，ACP 任务名优先取 `SENSECORE_JOB_NAME`。工作空间取 `WORKSPACE_NAME`，实例名取 `POD_NAME`，缺失时使用主机名。
+- Server 在已配置的订阅、资源组和 API 查询区域内解析资源。所有来自 Agent 的值都只用于定位。未指定容器名时，要求唯一的 ACP Worker 容器或唯一且运行中的 CCI 主容器。
+- Server 从任务或应用详情的 `ownership.user_id` 取得创建者，核实父资源 UID 和所属范围。禁止用当前服务账号身份、显示名或申请者自报值代替创建者。对历史记录与分页结果，必须确认唯一匹配的运行实例及其目标容器。
 
 | 平台 | 核实的资源关系 | 核验日志的范围 |
 | --- | --- | --- |
-| ACP | 工作空间 → Job UID → 运行中的 Worker UID → 容器名 | 指定 Job、Worker 和容器，排除历史 Worker 和默认选中的其他容器 |
+| ACP | 工作空间 → Job UID → 运行中的 Worker UID → 容器名 | 按 Job 名称和 UID、Worker 名称及容器名过滤，结合控制面复核 Worker UID |
 | CCI | 工作空间 → App UID → 运行中的 Instance UID → 容器名 | 以工作空间和 App 归属限定日志流，再指定实例名及容器名，结合控制面复核 Instance UID |
 
-- CCI 可通过资源管理服务解析工作空间和租户监控空间，再通过 CMS 获取限定范围的实时日志令牌并查询日志。日志过滤中的工作负载 UID 指向 App，不能据此推断 Instance UID。ACP 的具体日志调用需通过真实环境验证。
+ACP 和 CCI 都通过资源管理服务解析工作空间和租户监控空间，再通过 CMS 获取限定范围的实时日志令牌。日志过滤中的工作负载 UID 指向 Job 或 App。日志按实例名选择，同名重建时仍需确认平台能够隔离不同实例的输出。
 
 ### 挑战与认证结果
 
-1. Server 核实资源后生成不可预测、一次性、限时有效的挑战，将其与本次认证会话及查证的目标绑定。
-2. Agent 找到本容器入口进程的标准输出，写入格式明确、无机密的独立认证记录，再通过原会话响应。共享 PID 命名空间下不能假定 PID 1 属于本容器。无法确定正确输出时终止本次认证。
+1. Server 核实资源后生成 32 字节的一次性随机挑战，仅在本次认证会话的时限内对已查证的目标有效。
+2. Agent 找到本容器入口进程的标准输出，写入独立一行 `spire-sensecore-v1 <挑战的无填充 Base64URL 编码>`，再通过原会话返回原始挑战字节。共享 PID 命名空间下不能假定 PID 1 属于本容器。无法确定正确输出时终止本次认证。
 3. Server 通过平台独立查询目标日志，按完整记录验证本次挑战。单独的 Agent 回应、日志片段、其他来源或其他会话的记录均不足以通过认证。按日志公开可读设计。
 4. 在认证时限内允许重试暂时的查询故障和日志延迟，尊重 SPIRE 的截止时间与取消信号。逾期、证据缺失或无法确认来源时不返回成功属性。新的认证尝试使用新的挑战。
-5. 成功前复核目标归属、实例 UID 和运行状态，结合可用的启动时间、重启次数等信息识别运行变化。若期间发生替换、停止、重启或归属冲突，放弃本次证据，重新认证。无法可靠区分日志来源时不得扩大查询范围后放行。
+5. 成功前复核目标归属、实例 UID、运行状态和生成选择器的任务属性，包括任务更新时间和配置摘要。若两次查证结果不同，放弃本次证据并重新认证。CCI 提供实例和容器的启动时间及重启次数，ACP Worker 接口只提供 Worker 级别的状态与时间，无法识别平台未反映的容器重启。无法可靠区分日志来源时不得扩大查询范围后放行。
 
 ### 身份与选择器
 
-- Agent ID 的唯一性由集群作用域、平台、Job 或 App UID、Worker 或 Instance UID、目标容器名共同确定，遵循 SPIRE Agent SPIFFE ID 约定。主机名、IP、任务名和创建者均不能单独作为节点身份。
+- Agent ID 的路径依次包含固定前缀 `/spire/agent/sensecore`、订阅、资源组、资源池可用区、平台、工作空间、任务 UID、实例 UID 和容器名。身份中的 `zone` 取任务的 `resource_pool.available_zone`，仅 ACP 在该字段为空时取 `resource_pool.zone`。Server 配置中的 `zone` 用于 API 查询，不能替代缺失的资源池可用区。
 - 同一实例中的同名容器重启可沿用原 Agent ID，但必须重新完成挑战。实例替换后使用新的 ID。SPIRE 的重新认证能力须保持上述语义。
-- 节点选择器至少覆盖平台、集群作用域、任务创建者、工作空间、父资源 UID、实例 UID 和容器名。若提供镜像等配置属性，只陈述平台可核实的值。选择器名称、值编码和两平台字段映射应随插件配置一同说明。
+- Server 返回 18 个节点选择器，覆盖作用域、平台、工作空间、创建者 ID 与名称、任务名与 UID、实例 UID、容器名、镜像、配额、资源规格、任务创建和更新时间以及两项配置摘要。字段映射见 [认证与授权](../../README.md#认证与授权)。
+- `command_sha256` 对 ACP 启动脚本原文或 CCI 命令数组的紧凑 JSON 计算。计算 `env_sha256` 时按平台 API 数组顺序拼接 `KEY=VALUE`，只在相邻项之间插入一个 LF。空数组对应空字节串。两者仅描述平台返回的配置，详见 [配置摘要](../../README.md#配置摘要)。
 - 插件只返回经核验的身份与属性。由 SPIRE 注册条目决定工作负载身份的授予范围。
 
 ## Testing Decisions
 
-仓库尚无插件实现和既有测试。主要测试入口为一次完整的 SPIRE 节点认证。使用真实 SPIRE Server、Agent 和双端插件连接真实 ACP、CCI，以 SPIRE 可观察到的签发结果、Agent ID、节点选择器与拒绝结果为准。用真实平台记录核对预期，不模拟外部服务，不断言私有调用顺序或轮询次数。
+仓库包含离线 Go 测试和按环境变量启用的只读拒绝测试 `TestLiveProofRequired`。主要验收入口为一次完整的 SPIRE 节点认证。使用真实 SPIRE Server、Agent 和双端插件连接真实 ACP、CCI，以 SPIRE 可观察到的签发结果、Agent ID、节点选择器与拒绝结果为准。用真实平台记录核对预期，不模拟外部服务，不断言私有调用顺序或轮询次数。
 
 | 场景 | 可观察的验收结果 |
 | --- | --- |
-| ACP 和 CCI 各完成一次首次认证 | 容器仅携带公开参数即可取得有效 Agent SVID，节点属性与控制面记录一致 |
+| ACP 和 CCI 各完成一次首次认证 | 容器仅携带公开参数即可取得有效 Agent SVID，ID 和 18 个节点选择器与认证时的控制面记录一致 |
 | 查询账号与创建者不同，两个用户启动相同配置 | 创建者选择器分别对应实际创建者，不能通过复制配置获得对方身份 |
 | 多副本、多容器、共享 PID 命名空间 | 各目标 Agent ID 可区分，正确输出可认证，写入其他容器的记录不能通过 |
 | 声明错误目标、引用已停止的实例或无法唯一匹配 | 不为所声明目标签发新身份 |
@@ -103,4 +106,6 @@ Status: ready-for-agent
 
 前期只读调研核实了当前 CCI App 和一个 ACP Job 的创建者与查询账号一致，并取得了 [CCI 实例](https://www.sensecore.cn/help/docs/API/cci/app-service-list-instances) 和 [ACP Worker](https://www.sensecore.cn/help/docs/API/acp/training-job-service-list-workers) 的 UID。当前 CCI 样本的 POD_ID 与实例 UID 不同。PID 1 为 pause，标准输出指向空设备，同 cgroup 的 tini 持有可写管道。这与 [Kubernetes 共享进程命名空间](https://kubernetes.io/docs/tasks/configure-pod-container/share-process-namespace/) 的行为相符。
 
-已使用普通用户权限通过 [CMS 实时日志令牌](https://www.sensecore.cn/help/docs/API/cms/workspace-service-sign-log-livestream-token) 读取本用户的 CCI 日志。返回样本没有逐行实例 UID。尚未写入挑战，未验证同名重建、重启和滚动更新时的日志隔离。需在真实环境确认 [ACP 按 Worker 和容器选择日志](https://www.sensecore.cn/help/docs/CLI/SCO_Refrence/ACP/instances/stream-logs) 的完整链路、正式服务账号的跨用户查询权限，以及双端 SPIRE 认证。
+已使用普通用户权限通过 [CMS 实时日志令牌](https://www.sensecore.cn/help/docs/API/cms/workspace-service-sign-log-livestream-token) 核验 ACP 和 CCI 的日志挑战，并在两个平台完成过真实 SPIRE 节点认证。按行返回的日志样本没有实例 UID。新版环境变量摘要已通过真实 API 数据独立复算，仍需在部署新版 Server 后重新核对签发结果。
+
+尚需覆盖正式服务账号的跨用户权限、多容器之间的日志隔离，以及同名重建、容器重启和滚动更新时的日志归属。

@@ -33,8 +33,17 @@ func (s Scope) Region() string { return strings.TrimSuffix(s.Zone, "z") }
 // Target captures the platform identity and running state at one point in time.
 // All fields participate in the comparison before and after the log challenge.
 type Target struct {
-	Hint                                        protocol.Hint
+	Hint protocol.Hint
+	TaskMetadata
 	CreatorID, TaskUID, InstanceUID             string
 	Revision, InstanceStarted, ContainerStarted string
 	InstanceRestarts, ContainerRestarts         int64
+}
+
+// TaskMetadata contains the task properties that must remain stable during
+// attestation. Never retain raw commands or environment values in the target.
+type TaskMetadata struct {
+	Zone, CreatorName, ImagePath, QuotaType, ResourceSpec string
+	TaskCreated, TaskUpdated                              string
+	CommandSHA256, EnvSHA256                              string
 }

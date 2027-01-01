@@ -57,12 +57,21 @@ func (p *Plugin) loadHint(ctx context.Context, req pluginconfig.Request) (*proto
 			return nil, err
 		}
 		h.Workspace = cmp.Or(h.Workspace, env["WORKSPACE_NAME"])
-		h.Task = cmp.Or(h.Task, env["SENSECORE_JOB_NAME"])
-		if app := env["ECP_APP_NAME"]; app != "" {
-			h.Platform = cmp.Or(h.Platform, "cci")
-			if h.Platform == "cci" {
-				h.Task = cmp.Or(h.Task, app)
+		app := env["ECP_APP_NAME"]
+		job := cmp.Or(env["SENSECORE_JOB_NAME"], env["ECP_JOB_NAME"])
+		if h.Platform == "" {
+			switch {
+			case app != "":
+				h.Platform = "cci"
+			case job != "":
+				h.Platform = "acp"
 			}
+		}
+		switch h.Platform {
+		case "cci":
+			h.Task = cmp.Or(h.Task, app)
+		case "acp":
+			h.Task = cmp.Or(h.Task, job)
 		}
 		h.Instance = cmp.Or(h.Instance, env["POD_NAME"])
 	}

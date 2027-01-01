@@ -78,7 +78,7 @@ func TestAidAttestation(t *testing.T) {
 		}
 	}
 	setEnv("1", "SENSECORE_JOB_NAME=sandbox\x00")
-	const env = "WORKSPACE_NAME=workspace\x00ECP_APP_NAME=app\x00POD_NAME=replica\x00ECP_JOB_NAME=deprecated\x00"
+	const env = "WORKSPACE_NAME=workspace\x00ECP_APP_NAME=app\x00POD_NAME=replica\x00"
 	setEnv("3", env)
 
 	plugin := &Plugin{procDir: proc}
@@ -148,27 +148,34 @@ func TestAidAttestation(t *testing.T) {
 		t.Fatalf("expected exactly one delimited record in the container pipe, got %d bytes, %v", n, err)
 	}
 
-	setEnv("3", env+"SENSECORE_JOB_NAME=platform-job\x00")
-	for _, platform := range []string{"acp", "cci"} {
-		if err := configure(`platform = "` + platform + `"`); err != nil {
-			t.Fatal(err)
-		}
-		hint = protocol.Hint{Platform: platform, Workspace: "workspace", Task: "platform-job", Instance: "replica"}
-		if err := attest(hint, protocol.NewChallenge()); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	setEnv("3", "SENSECORE_JOB_NAME=training-job\x00")
-	if err := configure(`platform = "acp" workspace = "team"`); err != nil {
+	setEnv("3", "WORKSPACE_NAME=team\x00POD_NAME=worker\x00SENSECORE_JOB_NAME=platform-job\x00ECP_JOB_NAME=legacy-job\x00")
+	if err := configure(""); err != nil {
 		t.Fatal(err)
 	}
+	hint = protocol.Hint{Platform: "acp", Workspace: "team", Task: "platform-job", Instance: "worker"}
+	if err := attest(hint, protocol.NewChallenge()); err != nil {
+		t.Fatal(err)
+	}
+	if err := configure(`platform = "cci"`); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("CCI without app must not default to the ACP job, got %v", err)
+	}
+
 	hostname, err := os.Hostname()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := attest(protocol.Hint{Platform: "acp", Workspace: "team", Task: "training-job", Instance: hostname}, challenge); err != nil {
-		t.Fatal(err)
+	for _, key := range []string{"SENSECORE_JOB_NAME", "ECP_JOB_NAME"} {
+		setEnv("3", key+"=training-job\x00ECP_APP_NAME=\x00")
+		if err := configure(`workspace = "team"`); err != nil {
+			t.Fatalf("infer ACP from %s: %v", key, err)
+		}
+		if err := attest(protocol.Hint{Platform: "acp", Workspace: "team", Task: "training-job", Instance: hostname}, challenge); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setEnv("3", "SENSECORE_JOB_NAME=\x00ECP_JOB_NAME=\x00")
+	if err := configure(`workspace = "team" task = "job"`); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("missing platform returned %v", err)
 	}
 
 	process(t, proc, "4", "target", "0", "")

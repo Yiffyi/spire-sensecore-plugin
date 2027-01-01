@@ -115,7 +115,7 @@ func receive(ctx context.Context, stream nodeattestorv1.NodeAttestor_AttestServe
 func (cfg *serverConfig) attributes(t sensecore.Target) (*nodeattestorv1.AgentAttributes, error) {
 	s, h := cfg.scope, t.Hint
 	id, err := spiffeid.FromSegments(cfg.domain, "spire", "agent", "sensecore",
-		s.Subscription, s.ResourceGroup, s.Zone, h.Platform, h.Workspace, t.TaskUID, t.InstanceUID, h.Container)
+		s.Subscription, s.ResourceGroup, t.Zone, h.Platform, h.Workspace, t.TaskUID, t.InstanceUID, h.Container)
 	// SPIFFE ID specification §2.3 recommends a 2048 byte maximum.
 	if err != nil || len(id.String()) > 2048 {
 		return nil, status.Error(codes.FailedPrecondition, "invalid SenseCore identity")
@@ -126,13 +126,22 @@ func (cfg *serverConfig) attributes(t sensecore.Target) (*nodeattestorv1.AgentAt
 		SelectorValues: []string{
 			"subscription:" + s.Subscription,
 			"resource_group:" + s.ResourceGroup,
-			"zone:" + s.Zone,
+			"zone:" + t.Zone,
 			"platform:" + h.Platform,
 			"workspace:" + h.Workspace,
 			"creator_id:" + t.CreatorID,
+			"creator_name:" + t.CreatorName,
 			"task_uid:" + t.TaskUID,
+			"task_name:" + h.Task,
+			"task_create_time:" + t.TaskCreated,
+			"task_update_time:" + t.TaskUpdated,
 			"instance_uid:" + t.InstanceUID,
 			"container:" + h.Container,
+			"image_path:" + t.ImagePath,
+			"quota_type:" + t.QuotaType,
+			"resource_spec:" + t.ResourceSpec,
+			"command_sha256:" + t.CommandSHA256,
+			"env_sha256:" + t.EnvSHA256,
 		},
 	}, nil
 }

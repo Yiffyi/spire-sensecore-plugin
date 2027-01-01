@@ -92,14 +92,14 @@ func (e *entryProcess) environment() (map[string]string, error) {
 	if err := e.check(); err != nil {
 		return nil, err
 	}
-	env := make(map[string]string, 4)
+	env := make(map[string]string, 5)
 	for item := range bytes.SplitSeq(data, []byte{0}) {
 		key, value, ok := bytes.Cut(item, []byte{'='})
 		if !ok {
 			continue
 		}
 		switch string(key) {
-		case "WORKSPACE_NAME", "ECP_APP_NAME", "SENSECORE_JOB_NAME", "POD_NAME":
+		case "WORKSPACE_NAME", "ECP_APP_NAME", "SENSECORE_JOB_NAME", "ECP_JOB_NAME", "POD_NAME":
 			env[string(key)] = string(value)
 		}
 	}

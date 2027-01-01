@@ -13,13 +13,38 @@ import (
 type task struct {
 	ID, Name, UID, State string
 	Created              time.Time `json:"create_time"`
+	Updated              time.Time `json:"update_time"`
 	Subscription         string    `json:"subscription_name"`
 	ResourceGroup        string    `json:"resource_group_name"`
 	Zone                 string    `json:"zone"`
 	Workspace            string    `json:"workspace_name"`
 	Ownership            struct {
-		UserID string `json:"user_id"`
+		UserID   string `json:"user_id"`
+		UserName string `json:"user_name"`
 	} `json:"ownership"`
+	ResourcePool struct {
+		AvailableZone string `json:"available_zone"`
+		Zone          string `json:"zone"`
+	} `json:"resource_pool"`
+	Scheduling struct {
+		QuotaType string `json:"quota_type"`
+	}
+	Roles []struct {
+		Name          string
+		ResourceSpec  []resourceSpec `json:"resource_spec"`
+		ImagePath     string         `json:"image_path"`
+		StartupScript string         `json:"startup_script"`
+	}
+	Env      []envVar
+	Template struct {
+		ResourceSpec resourceSpec `json:"resource_spec"`
+		Containers   []struct {
+			Name      string
+			ImagePath string `json:"image_path"`
+			Command   []string
+			Env       []envVar
+		}
+	}
 }
 
 type instance struct {
@@ -29,19 +54,24 @@ type instance struct {
 	// ACP can return historical records for the same Worker name.
 	Phase      string
 	Updated    time.Time `json:"update_time"`
-	Containers []struct{ Name string }
+	Containers []struct {
+		Name      string
+		Resources resources
+	}
 
 	// CCI reports runtime state for both the instance and its containers.
-	AppName         string `json:"app_name"`
+	AppName         string       `json:"app_name"`
+	ResourceSpec    resourceSpec `json:"resource_spec"`
 	State, Revision string
 	Started         string `json:"last_started_time"`
 	Restarts        int64  `json:"restart_count"`
 	ContainerInfos  []struct {
-		Name     string `json:"container_name"`
-		Type     string `json:"container_type"`
-		State    string `json:"container_state"`
-		Started  string `json:"last_started_time"`
-		Restarts int64  `json:"restart_count"`
+		Name      string `json:"container_name"`
+		ImagePath string `json:"image_path"`
+		Type      string `json:"container_type"`
+		State     string `json:"container_state"`
+		Started   string `json:"last_started_time"`
+		Restarts  int64  `json:"restart_count"`
 	} `json:"container_infos"`
 }
 
@@ -88,7 +118,10 @@ func (c *Client) Resolve(ctx context.Context, hint protocol.Hint) (Target, error
 	}
 
 	target := Target{Hint: hint, CreatorID: parent.Ownership.UserID, TaskUID: parent.UID, InstanceUID: child.UID}
-	if err := child.selectContainer(&target); err != nil {
+	if err := child.selectContainer(&target, &parent); err != nil {
+		return Target{}, err
+	}
+	if err := parent.metadata(&target); err != nil {
 		return Target{}, err
 	}
 	return target, nil
@@ -163,7 +196,7 @@ func (c *Client) runningInstance(ctx context.Context, host, path string, hint pr
 	return running, nil
 }
 
-func (i instance) selectContainer(t *Target) error {
+func (i instance) selectContainer(t *Target, parent *task) error {
 	var selected string
 	if t.Hint.Platform == "acp" {
 		// ACP exposes only Worker-level state. Compare its update time as
@@ -178,6 +211,9 @@ func (i instance) selectContainer(t *Target) error {
 				return errors.New("ambiguous or invalid Worker container")
 			}
 			selected = container.Name
+			if err := parent.workerMetadata(t, container.Resources); err != nil {
+				return err
+			}
 		}
 	} else {
 		t.Revision, t.InstanceStarted, t.InstanceRestarts = i.Revision, i.Started, i.Restarts
@@ -190,6 +226,9 @@ func (i instance) selectContainer(t *Target) error {
 			}
 			selected = container.Name
 			t.ContainerStarted, t.ContainerRestarts = container.Started, container.Restarts
+			if err := parent.appMetadata(t, selected, container.ImagePath, i.ResourceSpec.Name); err != nil {
+				return err
+			}
 		}
 	}
 	if selected == "" {

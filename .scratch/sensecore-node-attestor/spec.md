@@ -44,7 +44,7 @@ Status: ready-for-agent
 ### 信任边界与插件契约
 
 - 使用 Go 和 SPIRE Plugin SDK v1.17.0 的 NodeAttestor v1 接口。Agent 插件通过 [AidAttestation](https://github.com/spiffe/spire-plugin-sdk/blob/v1.17.0/proto/spire/plugin/agent/nodeattestor/v1/nodeattestor.proto) 提交定位信息并响应挑战。Server 插件通过 [Attest](https://github.com/spiffe/spire-plugin-sdk/blob/v1.17.0/proto/spire/plugin/server/nodeattestor/v1/nodeattestor.proto) 验证证据并向 SPIRE 返回节点属性。Agent SVID 由 SPIRE 签发。
-- 信任 SenseCore 控制面、宿主机和独立 Server。Agent 使用完整性受保护的公开信任根验证 Server。部署说明采用 SPIRE 内存密钥管理，避免私钥写入共享卷或可被保存为镜像的容器存储。
+- 信任 SenseCore 控制面、宿主机和独立 Server。Agent 使用完整性受保护的公开信任根验证 Server，并用内存 KeyManager 避免私钥写入共享卷或可被保存为镜像的容器存储。[单机部署示例](../../docs/deployment.md)将 Server 密钥和数据库持久化到独立可信主机的受保护目录。
 - Server 维护允许查询的集群范围和可信服务端点。生产服务账号具有覆盖目标用户的资源与日志只读权限。Agent 无需 AK/SK，不能指定携带服务凭据访问的地址。原始日志、签名、日志令牌及平台敏感响应不得出现在插件诊断或发往 Agent 的消息中。
 - 插件证明申请者能在目标容器的日志中产生当前挑战记录。使用者须保证不受信任的一方不能直接写入该日志流，也不能借业务输入诱使程序代写有效认证行。共享 PID 命名空间中能够访问目标输出管道的进程也在此信任边界内。严格解析认证行无法替代这一前提。
 

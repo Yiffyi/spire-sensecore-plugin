@@ -2,6 +2,8 @@
 
 这对 SPIRE 外部插件为 SenseCore ACP 和 CCI 中的 Linux 容器提供节点认证。每个目标容器运行一个 SPIRE Agent。独立的 SPIRE Server 持有只读查询凭据，验证任务归属、运行实例和本次日志挑战，向 SPIRE 返回 Agent SPIFFE ID 及节点选择器。业务身份授权由 SPIRE 注册条目决定。
 
+首次部署请按[部署指南](docs/deployment.md)完成安装、信任根分发和验收。完整配置示例包括 [Server](examples/spire/server.conf)、[ACP Agent](examples/spire/agent-acp.conf) 和 [CCI Agent](examples/spire/agent-cci.conf)。下文的 HCL 片段适用于已有 SPIRE 配置。
+
 ## 部署前提
 
 - 信任集群控制面、宿主机和 SPIRE Server。将插件、配置和 Agent 的公开信任根置于使用者可验证完整性的位置。任务创建者负责检查镜像、命令、依赖和业务程序。不要从其他用户可修改的共享卷直接执行未经验证的代码。

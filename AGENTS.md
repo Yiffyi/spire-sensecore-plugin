@@ -1,6 +1,7 @@
 ## Workspace Guideline
 
 - Preserve intermediate analysis files for follow-up work in `./analysis`. These files are not meant to be commited.
+- `.scratch` is exclusively used for issue tracker & skills. Do not use it as a temp/work folder.
 - Contain all your work in designated session workspace.
 - See `COMMITS.md` for git commit message guidelines.
 
@@ -23,3 +24,17 @@
 - Test module contracts rather than implementation details. Avoid tests that mirror the code, assert private call sequences, or repeat the same guarantee at multiple layers without a distinct risk.
 - Run focused tests first. Run broader checks when required by the task or justified by integration risk; repeat them only after relevant changes or new evidence. Report what was run and any remaining validation gaps.
 - Don't write tests that **make assumption or mock behavior of external services**. Test relevant code in real environment.
+
+## Agent skills
+
+### Issue tracker
+
+Track issues and specs as local Markdown under `.scratch/<feature-slug>/`. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Use the five default triage labels as issue statuses. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Use a single-context layout with `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
